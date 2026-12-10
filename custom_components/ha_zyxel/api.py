@@ -356,6 +356,17 @@ def _drop_kept_alive_connection(router: Any) -> None:
     router.ha_zyxel_session.close()  # The session stays usable.
 
 
+def _write_url(router: Any, path: str) -> str:
+    """URL of a write (POST/PUT) to the modem, with the session key in the query.
+
+    Firmware differs on where it looks for the key on writes: some web UIs send
+    it as ``?sessionkey=`` (and answer 403 without it), newer ones as a
+    ``CSRFToken`` header. Writes send both.
+    """
+    sep = "&" if "?" in path else "?"
+    return f"{router.url}{path}{sep}sessionkey={router.sessionkey}"
+
+
 def put_object(router: Any, oid: str, payload: dict[str, Any]) -> dict[str, Any]:
     """PUT an object to /cgi-bin/DAL?oid=..., as the web UI does.
 
@@ -376,7 +387,7 @@ def put_object(router: Any, oid: str, payload: dict[str, Any]) -> dict[str, Any]
             params = dict(router.params)
             params["headers"] = {**params.get("headers", {}), **headers}
             with router.ha_zyxel_session.put(
-                f"{router.url}/cgi-bin/DAL?oid={oid}", data=data.encode("utf-8"), **params
+                _write_url(router, f"/cgi-bin/DAL?oid={oid}"), data=data.encode("utf-8"), **params
             ) as response:
                 if response.status_code in (401, 403) and attempt == 0:
                     router.sessionkey = None
@@ -446,11 +457,11 @@ def set_wifi_enabled(router: Any, index: int, enabled: bool) -> None:
 
 
 def reboot_router(router: Any) -> None:
-    """Reboot the modem the way the web UI does.
+    """Reboot the modem the way the web UI does: ``POST /cgi-bin/Reboot``, no body.
 
-    The UI sends ``POST /cgi-bin/Reboot`` with no body and the session key in a
-    ``CSRFToken`` header. nr7101's own reboot() puts the key in the URL instead,
-    which newer firmware rejects with 403.
+    The session key goes both in the URL (what NR7101-era web UIs send; they
+    answer 403 to a header alone) and in a ``CSRFToken`` header (what newer
+    firmware expects). See _write_url.
     """
     with router.ha_zyxel_lock:
         _drop_kept_alive_connection(router)
@@ -464,7 +475,7 @@ def reboot_router(router: Any) -> None:
                 "CSRFToken": str(router.sessionkey),
             }
             try:
-                with router.ha_zyxel_session.post(f"{router.url}/cgi-bin/Reboot", **params) as response:
+                with router.ha_zyxel_session.post(_write_url(router, "/cgi-bin/Reboot"), **params) as response:
                     if response.status_code in (401, 403) and attempt == 0:
                         router.sessionkey = None
                         authenticate(router)

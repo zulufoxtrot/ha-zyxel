@@ -54,6 +54,8 @@ class FakeModem:
         self.stall: set[str] = set()
         self.gzip: set[str] = set()
         self.logout_drip = False
+        # Like NR7101-era firmware: a write without ?sessionkey= gets 403.
+        self.url_key_required = False
         self.login_gate = threading.Event()
         self.login_gate.set()
         modem = self
@@ -159,14 +161,30 @@ class FakeModem:
                 self.send_header("Content-Length", "0")
                 self.end_headers()
 
+            def _write_refused(self):
+                query = parse_qs(urlparse(self.path).query)
+                if modem.url_key_required and query.get("sessionkey") != ["k1"]:
+                    self.send_response(403)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return True
+                return False
+
             def do_PUT(self):
                 self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 modem.hits.append("PUT " + self.path)
+                if self._write_refused():
+                    return None
                 return self._send({"result": "ZCFG_SUCCESS"})
 
             def do_POST(self):
                 self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 modem.hits.append(self.path)
+                if self.path.startswith("/cgi-bin/") and self._write_refused():
+                    return None
+                if self.path.startswith("/cgi-bin/Reboot"):
+                    modem.csrf_seen = self.headers.get("CSRFToken")
+                    return self._send({"result": "ZCFG_SUCCESS"})
                 modem.login_gate.wait()
                 return self._send({"sessionkey": "k1"})
 
@@ -243,6 +261,24 @@ def test_unload_logs_out(api, modem):
     api.close_router(router)
     assert any(hit.startswith("/cgi-bin/UserLogout") for hit in modem.hits)
     assert router.sessionkey is None
+
+
+def test_reboot_sends_the_key_in_url_and_header(api, modem):
+    """Older firmware answers 403 unless the key is in the URL (the button failed)."""
+    modem.url_key_required = True
+    router = api.create_router(modem.url, "admin", "pw")
+    api.reboot_router(router)
+    assert "/cgi-bin/Reboot?sessionkey=k1" in modem.hits
+    assert modem.csrf_seen == "k1"  # newer firmware reads the header
+    assert router.sessionkey is None
+
+
+def test_put_sends_the_key_in_url(api, modem):
+    modem.url_key_required = True
+    router = api.create_router(modem.url, "admin", "pw")
+    api.put_object(router, "wlan", {"Index": 1, "wlEnable": True})
+    assert "PUT /cgi-bin/DAL?oid=wlan&sessionkey=k1" in modem.hits
+    api.close_router(router)
 
 
 def test_mute_modem_does_not_hang_setup(api):
