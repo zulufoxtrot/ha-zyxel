@@ -7,6 +7,24 @@
           "username": "Username (usually 'admin')",
           "password": "Password"
         }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to the router again",
+        "description": "The router at {host} rejected the saved username or password.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "password": "Password"
+        },
+        "data_description": {
+          "password": "Leave empty to keep the current password."
+        }
       }
     },
     "error": {
@@ -16,15 +34,40 @@
       "unknown": "Unexpected error"
     },
     "abort": {
-      "already_configured": "Device is already configured"
+      "already_configured": "Device is already configured",
+      "reauth_successful": "Signed in again",
+      "reconfigure_successful": "Settings updated"
     }
   },
   "options": {
     "step": {
       "init": {
         "data": {
-          "scan_interval": "Polling interval (seconds)"
+          "scan_interval": "Polling interval (seconds)",
+          "modules": "Data to read from the router"
+        },
+        "data_description": {
+          "modules": "Each item is one request to the router on every poll. Turning items off makes polls lighter; their entities are removed."
         }
+      }
+    },
+    "error": {
+      "no_status_module": "Select at least one item other than port forwarding and Wi-Fi networks."
+    }
+  },
+  "selector": {
+    "modules": {
+      "options": {
+        "cellular": "Cellular signal",
+        "traffic": "Traffic counters",
+        "cardpage": "Overview page",
+        "lan": "LAN settings",
+        "lanhosts": "LAN hosts and WAN status",
+        "wifi_mesh": "Wi-Fi mesh",
+        "one_connect": "OneConnect",
+        "device": "Device info and system load",
+        "nat": "Port forwarding (switches)",
+        "wlan": "Wi-Fi networks (switches)"
       }
     }
   }

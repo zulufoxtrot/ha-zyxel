@@ -6,10 +6,16 @@ from datetime import timedelta
 import async_timeout
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from custom_components.ha_zyxel.api import close_router, create_router, fetch_status
+from custom_components.ha_zyxel.api import (
+    ZyxelAuthenticationError,
+    close_router,
+    create_router,
+    fetch_status,
+)
 from custom_components.ha_zyxel.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -18,6 +24,7 @@ from custom_components.ha_zyxel.const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
+from custom_components.ha_zyxel.modules import module_of_unique_id, selected_modules
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,6 +42,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     host = entry.data[CONF_HOST]
     username = entry.data[CONF_USERNAME]
     password = entry.data[CONF_PASSWORD]
+    modules = selected_modules(entry.options)
+    _remove_unpolled_entities(hass, entry, modules)
 
     try:
         router = await hass.async_add_executor_job(
@@ -51,7 +60,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # otherwise the next poll logs in again and invalidates its session.
             async with async_timeout.timeout(90):
                 def get_all_data():
-                    data = fetch_status(router)
+                    data = fetch_status(router, modules)
 
                     if not data:
                         raise UpdateFailed("No data received from router")
@@ -59,6 +68,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     return data
 
                 return await hass.async_add_executor_job(get_all_data)
+        except ZyxelAuthenticationError as err:
+            # Asks the user for the new password (reauth flow).
+            raise ConfigEntryAuthFailed(str(err)) from err
         except asyncio.TimeoutError:
             raise UpdateFailed("Router data fetch timed out")
         except Exception as err:
@@ -94,8 +106,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+def _remove_unpolled_entities(
+    hass: HomeAssistant, entry: ConfigEntry, modules: tuple[str, ...]
+) -> None:
+    """Drop the entities of modules that are no longer polled.
+
+    They would otherwise stay in the registry as "unavailable" for good.
+    Selecting the module again creates them anew.
+    """
+    registry = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        module = module_of_unique_id(entry.entry_id, entity.unique_id)
+        if module is not None and module not in modules:
+            registry.async_remove(entity.entity_id)
+
+
 async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload after the options change, so the new interval applies."""
+    """Reload after the options change, so they apply."""
     await hass.config_entries.async_reload(entry.entry_id)
 
 

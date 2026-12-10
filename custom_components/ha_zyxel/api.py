@@ -10,6 +10,7 @@ import os
 import threading
 import zlib
 import time
+from collections.abc import Collection
 from typing import Any
 
 import requests
@@ -184,13 +185,15 @@ def _parse_traffic_object(obj: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _fetch_available_endpoints(
-    router: Any,
+    router: Any, modules: Collection[str] | None = None
 ) -> tuple[dict[str, Any], Exception | None]:
-    """Fetch every supported endpoint once without an unbounded retry loop."""
+    """Fetch every selected endpoint once without an unbounded retry loop."""
     result: dict[str, Any] = {}
     last_error: Exception | None = None
 
     for endpoint, key in _ENDPOINTS:
+        if modules is not None and key not in modules:
+            continue
         try:
             objects = get_objects(router, endpoint)
             data = objects[0] if objects else None
@@ -215,25 +218,36 @@ def _fetch_available_endpoints(
     return result, last_error
 
 
-def fetch_status(router: Any) -> dict[str, Any]:
-    """Return available router data, reauthenticating once when necessary."""
+def fetch_status(
+    router: Any, modules: Collection[str] | None = None
+) -> dict[str, Any]:
+    """Return available router data, reauthenticating once when necessary.
+
+    ``modules`` limits the poll to those keys (see modules.py); None polls all.
+    It must contain at least one status page: an empty status reply is how a
+    dead session is detected.
+    """
+    if modules is not None and not any(key in modules for _, key in _ENDPOINTS):
+        raise ValueError("At least one status module must be polled")
     start = time.monotonic()
     if not router.ha_zyxel_lock.acquire(timeout=LOCK_TIMEOUT):
         raise ZyxelBusyError("The previous request to the router is still running")
     router.ha_zyxel_deadline = start + POLL_BUDGET
     try:
-        result = _fetch_status_locked(router)
-        # Port forwards are a list of objects.
-        rules = _optional_objects(router, "nat", "port forwards")
-        if rules:
-            result["nat_rules"] = rules
-        # X_ZYXEL_Attribute 2 is an internal (mesh/backhaul) SSID.
-        ssids = [
-            s for s in _optional_objects(router, "wlan", "Wi-Fi SSIDs")
-            if "Index" in s and "wlEnable" in s and s.get("X_ZYXEL_Attribute") != 2
-        ]
-        if ssids:
-            result["wlan_ssids"] = ssids
+        result = _fetch_status_locked(router, modules)
+        if modules is None or "nat" in modules:
+            # Port forwards are a list of objects.
+            rules = _optional_objects(router, "nat", "port forwards")
+            if rules:
+                result["nat_rules"] = rules
+        if modules is None or "wlan" in modules:
+            # X_ZYXEL_Attribute 2 is an internal (mesh/backhaul) SSID.
+            ssids = [
+                s for s in _optional_objects(router, "wlan", "Wi-Fi SSIDs")
+                if "Index" in s and "wlEnable" in s and s.get("X_ZYXEL_Attribute") != 2
+            ]
+            if ssids:
+                result["wlan_ssids"] = ssids
         return result
     except requests.exceptions.Timeout:
         raise  # A slow modem: the login is still good, keep it.
@@ -383,13 +397,15 @@ def set_port_forward_enabled(router: Any, rule: dict[str, Any], enabled: bool) -
         raise ZyxelConnectionError(f"Router refused the change: {reply}")
 
 
-def _fetch_status_locked(router: Any) -> dict[str, Any]:
+def _fetch_status_locked(
+    router: Any, modules: Collection[str] | None = None
+) -> dict[str, Any]:
     if not getattr(router, "sessionkey", None):
         authenticate(router)
 
     last_error: Exception | None = None
     for attempt in range(2):
-        result, last_error = _fetch_available_endpoints(router)
+        result, last_error = _fetch_available_endpoints(router, modules)
         if result:
             return result
 
