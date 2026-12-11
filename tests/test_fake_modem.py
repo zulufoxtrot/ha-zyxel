@@ -215,6 +215,19 @@ def test_poll_reuses_one_connection(api, modem):
     api.close_router(router)
 
 
+def test_poll_asks_only_for_the_selected_modules(api, modem):
+    router = api.create_router(modem.url, "admin", "pw")
+    data = api.fetch_status(router, ("cellular", "device", "wlan"))
+    oids = [
+        hit.split("oid=")[1].split("&")[0]
+        for hit in modem.hits
+        if hit.startswith("/cgi-bin/DAL")
+    ]
+    assert oids == ["cellwan_status", "status", "wlan"]
+    assert set(data) == {"cellular", "device", "wlan_ssids"}
+    api.close_router(router)
+
+
 def test_session_jar_stays_empty_but_login_cookie_is_sent(api, modem):
     router = api.create_router(modem.url, "admin", "pw")
     api.fetch_status(router)

@@ -70,6 +70,12 @@ Prerequisites:
 
 If connection fails, try with `http://` instead of `https://`.
 
+The router is polled every 30 seconds. To poll less often, open the integration and click **Configure** (30 to 3600 seconds).
+
+**Configure** also lists the data read from the router on each poll (cellular signal, traffic counters, LAN hosts, port forwarding, Wi-Fi networks and so on). Each item is one request to the router, so turning off the ones you do not use makes every poll lighter. The entities of an item you turn off are removed, and come back when you turn it on again. Keep **Device info** or **Overview page** on: the device takes its model name from them.
+
+To change the router's address, username or password, open the integration's menu and choose **Reconfigure**. If the router starts rejecting the saved password, Home Assistant asks you to sign in again.
+
 ## Adding cards to your dashboard
 
 Add [this code](resources/card_example.yml) to your dashboard to add the cards pictured above. Follow the instructions from the animation below.
