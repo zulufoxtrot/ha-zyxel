@@ -10,6 +10,7 @@ import os
 import threading
 import zlib
 import time
+from collections.abc import Collection
 from typing import Any
 
 import requests
@@ -184,13 +185,15 @@ def _parse_traffic_object(obj: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _fetch_available_endpoints(
-    router: Any,
+    router: Any, modules: Collection[str] | None = None
 ) -> tuple[dict[str, Any], Exception | None]:
-    """Fetch every supported endpoint once without an unbounded retry loop."""
+    """Fetch every selected endpoint once without an unbounded retry loop."""
     result: dict[str, Any] = {}
     last_error: Exception | None = None
 
     for endpoint, key in _ENDPOINTS:
+        if modules is not None and key not in modules:
+            continue
         try:
             objects = get_objects(router, endpoint)
             data = objects[0] if objects else None
@@ -215,25 +218,36 @@ def _fetch_available_endpoints(
     return result, last_error
 
 
-def fetch_status(router: Any) -> dict[str, Any]:
-    """Return available router data, reauthenticating once when necessary."""
+def fetch_status(
+    router: Any, modules: Collection[str] | None = None
+) -> dict[str, Any]:
+    """Return available router data, reauthenticating once when necessary.
+
+    ``modules`` limits the poll to those keys (see modules.py); None polls all.
+    It must contain at least one status page: an empty status reply is how a
+    dead session is detected.
+    """
+    if modules is not None and not any(key in modules for _, key in _ENDPOINTS):
+        raise ValueError("At least one status module must be polled")
     start = time.monotonic()
     if not router.ha_zyxel_lock.acquire(timeout=LOCK_TIMEOUT):
         raise ZyxelBusyError("The previous request to the router is still running")
     router.ha_zyxel_deadline = start + POLL_BUDGET
     try:
-        result = _fetch_status_locked(router)
-        # Port forwards are a list of objects.
-        rules = _optional_objects(router, "nat", "port forwards")
-        if rules:
-            result["nat_rules"] = rules
-        # X_ZYXEL_Attribute 2 is an internal (mesh/backhaul) SSID.
-        ssids = [
-            s for s in _optional_objects(router, "wlan", "Wi-Fi SSIDs")
-            if "Index" in s and "wlEnable" in s and s.get("X_ZYXEL_Attribute") != 2
-        ]
-        if ssids:
-            result["wlan_ssids"] = ssids
+        result = _fetch_status_locked(router, modules)
+        if modules is None or "nat" in modules:
+            # Port forwards are a list of objects.
+            rules = _optional_objects(router, "nat", "port forwards")
+            if rules:
+                result["nat_rules"] = rules
+        if modules is None or "wlan" in modules:
+            # X_ZYXEL_Attribute 2 is an internal (mesh/backhaul) SSID.
+            ssids = [
+                s for s in _optional_objects(router, "wlan", "Wi-Fi SSIDs")
+                if "Index" in s and "wlEnable" in s and s.get("X_ZYXEL_Attribute") != 2
+            ]
+            if ssids:
+                result["wlan_ssids"] = ssids
         return result
     except requests.exceptions.Timeout:
         raise  # A slow modem: the login is still good, keep it.
@@ -342,6 +356,17 @@ def _drop_kept_alive_connection(router: Any) -> None:
     router.ha_zyxel_session.close()  # The session stays usable.
 
 
+def _write_url(router: Any, path: str) -> str:
+    """URL of a write (POST/PUT) to the modem, with the session key in the query.
+
+    Firmware differs on where it looks for the key on writes: some web UIs send
+    it as ``?sessionkey=`` (and answer 403 without it), newer ones as a
+    ``CSRFToken`` header. Writes send both.
+    """
+    sep = "&" if "?" in path else "?"
+    return f"{router.url}{path}{sep}sessionkey={router.sessionkey}"
+
+
 def put_object(router: Any, oid: str, payload: dict[str, Any]) -> dict[str, Any]:
     """PUT an object to /cgi-bin/DAL?oid=..., as the web UI does.
 
@@ -362,7 +387,7 @@ def put_object(router: Any, oid: str, payload: dict[str, Any]) -> dict[str, Any]
             params = dict(router.params)
             params["headers"] = {**params.get("headers", {}), **headers}
             with router.ha_zyxel_session.put(
-                f"{router.url}/cgi-bin/DAL?oid={oid}", data=data.encode("utf-8"), **params
+                _write_url(router, f"/cgi-bin/DAL?oid={oid}"), data=data.encode("utf-8"), **params
             ) as response:
                 if response.status_code in (401, 403) and attempt == 0:
                     router.sessionkey = None
@@ -383,13 +408,15 @@ def set_port_forward_enabled(router: Any, rule: dict[str, Any], enabled: bool) -
         raise ZyxelConnectionError(f"Router refused the change: {reply}")
 
 
-def _fetch_status_locked(router: Any) -> dict[str, Any]:
+def _fetch_status_locked(
+    router: Any, modules: Collection[str] | None = None
+) -> dict[str, Any]:
     if not getattr(router, "sessionkey", None):
         authenticate(router)
 
     last_error: Exception | None = None
     for attempt in range(2):
-        result, last_error = _fetch_available_endpoints(router)
+        result, last_error = _fetch_available_endpoints(router, modules)
         if result:
             return result
 
@@ -430,11 +457,11 @@ def set_wifi_enabled(router: Any, index: int, enabled: bool) -> None:
 
 
 def reboot_router(router: Any) -> None:
-    """Reboot the modem the way the web UI does.
+    """Reboot the modem the way the web UI does: ``POST /cgi-bin/Reboot``, no body.
 
-    The UI sends ``POST /cgi-bin/Reboot`` with no body and the session key in a
-    ``CSRFToken`` header. nr7101's own reboot() puts the key in the URL instead,
-    which newer firmware rejects with 403.
+    The session key goes both in the URL (what NR7101-era web UIs send; they
+    answer 403 to a header alone) and in a ``CSRFToken`` header (what newer
+    firmware expects). See _write_url.
     """
     with router.ha_zyxel_lock:
         _drop_kept_alive_connection(router)
@@ -448,7 +475,7 @@ def reboot_router(router: Any) -> None:
                 "CSRFToken": str(router.sessionkey),
             }
             try:
-                with router.ha_zyxel_session.post(f"{router.url}/cgi-bin/Reboot", **params) as response:
+                with router.ha_zyxel_session.post(_write_url(router, "/cgi-bin/Reboot"), **params) as response:
                     if response.status_code in (401, 403) and attempt == 0:
                         router.sessionkey = None
                         authenticate(router)

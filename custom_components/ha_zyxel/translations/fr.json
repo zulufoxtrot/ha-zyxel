@@ -7,6 +7,24 @@
           "username": "Nom d'utilisateur (habituellement 'admin')",
           "password": "Mot de passe"
         }
+      },
+      "reauth_confirm": {
+        "title": "Se reconnecter au routeur",
+        "description": "Le routeur {host} a refusé le nom d'utilisateur ou le mot de passe enregistré.",
+        "data": {
+          "username": "Nom d'utilisateur",
+          "password": "Mot de passe"
+        }
+      },
+      "reconfigure": {
+        "data": {
+          "host": "Hôte",
+          "username": "Nom d'utilisateur",
+          "password": "Mot de passe"
+        },
+        "data_description": {
+          "password": "Laisser vide pour garder le mot de passe actuel."
+        }
       }
     },
     "error": {
@@ -16,7 +34,41 @@
       "unknown": "Une erreur inattendue s'est produite"
     },
     "abort": {
-      "already_configured": "L'appareil est déjà configuré"
+      "already_configured": "L'appareil est déjà configuré",
+      "reauth_successful": "Reconnexion réussie",
+      "reconfigure_successful": "Paramètres mis à jour"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Intervalle d'interrogation (secondes)",
+          "modules": "Données à lire sur le routeur"
+        },
+        "data_description": {
+          "modules": "Chaque élément est une requête au routeur à chaque interrogation. Désactiver des éléments allège les interrogations ; leurs entités sont supprimées."
+        }
+      }
+    },
+    "error": {
+      "no_status_module": "Sélectionnez au moins un élément autre que la redirection de ports et les réseaux Wi-Fi."
+    }
+  },
+  "selector": {
+    "modules": {
+      "options": {
+        "cellular": "Signal cellulaire",
+        "traffic": "Compteurs de trafic",
+        "cardpage": "Page d'aperçu",
+        "lan": "Paramètres LAN",
+        "lanhosts": "Hôtes LAN et état WAN",
+        "wifi_mesh": "Wi-Fi mesh",
+        "one_connect": "OneConnect",
+        "device": "Infos appareil et charge système",
+        "nat": "Redirection de ports (interrupteurs)",
+        "wlan": "Réseaux Wi-Fi (interrupteurs)"
+      }
     }
   }
 }
